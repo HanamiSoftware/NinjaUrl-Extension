@@ -33,9 +33,9 @@ See [NinjaAuth Extension Integration](docs/NINJAAUTH-INTEGRATION.md) for the run
 
 ## Architecture principles
 
-- Ninja Connect owns shared identity and central session lifecycle.
-- NinjaAuth owns the client-side authentication flow.
-- NinjaURL owns its product profile, capabilities, links, and business rules.
+- Ninja Connect provides shared identity and broker-side authentication.
+- NinjaAuth owns the client-side authentication flow and platform-specific session client calls.
+- NinjaURL Workers own the NinjaURL application session, product profile, capabilities, links, and business rules.
 - Authentication and application authorization remain separate.
 
 ## What's coming
