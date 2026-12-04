@@ -1,6 +1,6 @@
 # NinjaAuth Integration — NinjaURL Extension
 
-> Branches verified: `dev` and `master`. The Background source has identical content on both branches; this guide documents that shared integration behavior.
+> This document describes the cache-first restore contract implemented by `feature/sidepanel-cache-first-restore`. The change is not present on `dev` or `master` until the project owner merges it.
 
 ## Responsibility split
 
@@ -37,6 +37,9 @@ The same instance is used for login, session lookup, and logout.
 5. Preserve and propagate operational errors rather than silently converting them into anonymous state.
 
 A cache hit is presentation restoration only. It does not prove that the server session is still valid.
+
+The Side Panel sends `RESTORE_SESSION` on each opening. The Background now satisfies that request from `chrome.storage.local` when a cached user exists, returning `session: null` and making no `/v1/session` call. Only a cache miss performs an authoritative SDK session lookup. The Dashboard shortcut additionally requires non-null server session metadata, so the presentation cache alone does not expose that authenticated action.
+
 
 ### Logout
 
