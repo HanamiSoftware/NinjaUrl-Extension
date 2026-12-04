@@ -157,6 +157,12 @@ function getVisibleLinks() {
     return allLinks; // premium
 }
 
+// Dashboard access is exposed only for a server-confirmed authenticated session.
+// This is a UI rule; the API must independently enforce authorization.
+function canViewInDashboard() {
+    return currentSession?.authenticated === true && Boolean(currentSession.user);
+}
+
 // ======================
 // RENDER
 // ======================
@@ -202,7 +208,7 @@ function renderLinks() {
                             <img src="../assets/ui-icons/icon-menu.svg">
                         </button>
                         <div class="dropdown-menu">
-						<button data-action="dash">View in Dash</button>
+                        ${canViewInDashboard() ? '<button data-action="dash">View in Dash</button>' : ''}
                         <button data-action="share">Share</button>
                         <button data-action="delete" style="color: red;">Delete</button>
                             
@@ -351,6 +357,8 @@ async function setupEvents() {
 
             switch (action) {
                 case "dash":
+                    // Guard against stale UI state; backend authorization remains mandatory.
+                    if (!canViewInDashboard()) break;
                     chrome.tabs.create({ url: `https://api.ninjaurl.io/v1/link/${id}` });
                     break;
 
