@@ -11,7 +11,7 @@
 
 ## Current Background integration
 
-The Background on both branches loads the NinjaAuth class into its own JavaScript runtime, creates one instance with `new NinjaAuth()`, and initializes it once with:
+The Background on the reviewed `dev` branch loads the local NinjaAuth IIFE into its JavaScript runtime, creates one instance with `new NinjaAuth()`, and initializes it once with:
 
 - Extension client ID.
 - `chrome.identity.getRedirectURL("auth")`.
