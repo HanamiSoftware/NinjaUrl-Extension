@@ -160,7 +160,11 @@ function getVisibleLinks() {
 // Dashboard access is exposed only for a server-confirmed authenticated session.
 // This is a UI rule; the API must independently enforce authorization.
 function canViewInDashboard() {
-    return currentSession?.authenticated === true && Boolean(currentSession.user);
+    // A cached user restores the account UI, but only a server-confirmed
+    // session may expose actions that depend on authenticated state.
+    return currentSession?.authenticated === true &&
+        Boolean(currentSession.user) &&
+        Boolean(currentSession.session);
 }
 
 // ======================
