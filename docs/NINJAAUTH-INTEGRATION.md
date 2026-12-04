@@ -1,6 +1,6 @@
 # NinjaAuth Integration — NinjaURL Extension
 
-> Branches verified: `dev` and `master`. The Background source has identical content on both branches; this guide documents that shared integration behavior.
+> Source baseline: `dev` (`7c626d3a41de1bfc441fb900d18ab1c693a1f742`). This revision documents the V6 Background and Side Panel source inspected for the 4 December 2026 alignment; `master` was not revalidated in this pass.
 
 ## Responsibility split
 
@@ -11,12 +11,12 @@
 
 ## Current Background integration
 
-The Background on both branches loads the NinjaAuth class into its own JavaScript runtime, creates one instance with `new NinjaAuth()`, and initializes it once with:
+The Background on the reviewed `dev` branch loads the local NinjaAuth IIFE into its JavaScript runtime, creates one instance with `new NinjaAuth()`, and initializes it once with:
 
 - Extension client ID.
 - `chrome.identity.getRedirectURL("auth")`.
 - `platform: "extension"`.
-- `environment: "development"`.
+- `environment: "production"`.
 
 The same instance is used for login, session lookup, and logout.
 
@@ -30,13 +30,12 @@ The same instance is used for login, session lookup, and logout.
 
 ### Restore
 
-1. Read the cached user from `chrome.storage.local`.
-2. If present, restore the UI immediately with `authenticated: true` and `session: null`; this cache-hit path does not call the server.
-3. If absent, call SDK `getSession()`.
-4. Cache the user only when the server returns an authenticated session.
-5. Preserve and propagate operational errors rather than silently converting them into anonymous state.
+1. Call SDK `getSession()` through `restoreSession()` during Background initialization or an explicit Side Panel `RESTORE_SESSION` request.
+2. On a successful result, save the returned user profile to `chrome.storage.local` when authenticated; remove the cached profile for an unauthenticated result.
+3. Propagate operational errors; do not convert network or server failures into an anonymous session.
+4. The separate `getUser()` helper reads the stored profile for presentation, but the current `RESTORE_SESSION` path does not use that cached value to establish authentication.
 
-A cache hit is presentation restoration only. It does not prove that the server session is still valid.
+The profile cache is presentation data. It is not consulted as a substitute for the live `getSession()` lookup in the current restore flow.
 
 ### Logout
 
@@ -69,6 +68,6 @@ These are owner-reported manual smoke checks, not automated test or CI evidence.
 - [ ] Verify Service Worker restart and session recovery.
 - [ ] Verify login again after logout.
 
-The SDK package/source version is `v0.1.0`.
+The reviewed SDK source declares `VERSION = "0.1.0"`; V6 consumes a locally bundled IIFE build. The exact source-to-bundle build provenance was not independently verified in this documentation pass.
 
 See the SDK [Test Plan](https://github.com/HanamiSoftware/NinjaAuth-SDK/blob/dev/docs/TEST-PLAN.md) for the full integration matrix.

@@ -1,8 +1,8 @@
 # NinjaURL Extension — Project Status
 
-**Reviewed:** 12 November 2026  
+**Reviewed:** 4 December 2026  
 **Repository:** `HanamiSoftware/NinjaUrl-Extension`  
-**Branch:** `docs/alignment-2026-11-12` (created from `dev`)  
+**Branch:** `docs/doc-align-2026-12-04` (created from `dev`; source baseline `7c626d3a41de1bfc441fb900d18ab1c693a1f742`)  
 **Scope:** documentation and static source inspection; no Extension runtime code changed.
 
 ## 1. Product and branch boundaries
@@ -14,13 +14,13 @@
 
 ## 2. V6 authentication integration
 
-The reviewed `v6/service/background.js`:
-- imports the NinjaAuth IIFE;
-- creates one SDK instance and initializes it with `clientId`, the Chrome identity redirect URI, `platform: "extension"` and production environment;
+The reviewed `v6/service/background.js` on `dev`:
+- imports the local NinjaAuth IIFE bundle;
+- creates one SDK instance and initializes it with `clientId`, the Chrome identity redirect URI, `platform: "extension"` and `environment: "production"`;
 - uses the same instance for login, session lookup and logout;
-- stores the user profile in `chrome.storage.local` after an authenticated session is confirmed;
+- calls `auth.getSession()` during startup restoration and saves/removes the profile cache based on the returned session;
 - removes the cached user only after successful server logout;
-- treats session restore failures as operational errors.
+- propagates session restore failures as operational errors.
 
 A cached user is presentation state only. It is not proof of a valid server session and must not authorize protected operations.
 
