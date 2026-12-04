@@ -365,6 +365,19 @@ async function login() {
 
 async function restoreSession() {
 	try {
+		// The cached profile restores Side Panel presentation only.
+		// It is deliberately returned without session metadata: it must never
+		// be treated as proof of a live server session or authorize protected work.
+		const cachedUser = await getUser();
+		if (cachedUser) {
+			return {
+				authenticated: true,
+				user: cachedUser,
+				session: null
+			};
+		}
+
+		// No cached profile: resolve the authoritative server session.
 		const session = await auth.getSession();
 		await saveSession(session);
 		return session;
