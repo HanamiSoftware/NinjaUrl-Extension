@@ -376,6 +376,111 @@
     }
   };
 
+  // src/session/ExtensionSessionLifecycle.ts
+  var ExtensionSessionLifecycle = class {
+    constructor() {
+      this.handlers = null;
+      this.onRuntimeMessage = (message, sender) => {
+        if (sender.id && typeof chrome !== "undefined" && sender.id !== chrome.runtime.id) {
+          return;
+        }
+        if (typeof message === "object" && message !== null && "type" in message && (message.type === "LOGIN" || message.type === "LOGOUT" || message.type === "USER_UPDATED")) {
+          return;
+        }
+        this.handlers?.onActivity();
+      };
+      this.onRuntimeResume = () => {
+        this.handlers?.onResume();
+      };
+    }
+    install(handlers) {
+      if (this.handlers || typeof chrome === "undefined" || !chrome.runtime) return;
+      this.handlers = handlers;
+      chrome.runtime.onMessage.addListener(this.onRuntimeMessage);
+      chrome.runtime.onStartup.addListener(this.onRuntimeResume);
+      chrome.runtime.onInstalled.addListener(this.onRuntimeResume);
+    }
+    notifySessionChange(session) {
+      if (typeof chrome === "undefined" || !chrome.runtime) return;
+      void chrome.runtime.sendMessage({
+        type: "USER_UPDATED",
+        data: session
+      }).catch(() => {
+      });
+    }
+    /** The Extension background context is the session authority for its UI clients. */
+    notifyLogout() {
+    }
+    dispose() {
+      if (typeof chrome !== "undefined" && chrome.runtime) {
+        chrome.runtime.onMessage.removeListener(this.onRuntimeMessage);
+        chrome.runtime.onStartup.removeListener(this.onRuntimeResume);
+        chrome.runtime.onInstalled.removeListener(this.onRuntimeResume);
+      }
+      this.handlers = null;
+    }
+  };
+
+  // src/session/WebSessionLifecycle.ts
+  var CHANNEL_NAME = "ninja-auth-session";
+  var WebSessionLifecycle = class {
+    constructor() {
+      this.handlers = null;
+      this.channel = null;
+      this.onActivity = () => {
+        this.handlers?.onActivity();
+      };
+      this.onVisibilityChange = () => {
+        if (typeof document !== "undefined" && document.visibilityState === "visible") {
+          this.handlers?.onActivity();
+        }
+      };
+      this.onChannelMessage = (event) => {
+        if (event.data?.type === "logout") {
+          this.handlers?.onRemoteLogout();
+        }
+      };
+    }
+    install(handlers) {
+      if (this.handlers) return;
+      this.handlers = handlers;
+      if (typeof document !== "undefined") {
+        document.addEventListener("pointerdown", this.onActivity, { passive: true });
+        document.addEventListener("keydown", this.onActivity, { passive: true });
+        document.addEventListener("touchstart", this.onActivity, { passive: true });
+        document.addEventListener("scroll", this.onActivity, { passive: true });
+        document.addEventListener("visibilitychange", this.onVisibilityChange);
+      }
+      if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+        this.channel = new BroadcastChannel(CHANNEL_NAME);
+        this.channel.addEventListener("message", this.onChannelMessage);
+      }
+    }
+    notifySessionChange(_session) {
+    }
+    notifyLogout() {
+      this.channel?.postMessage({ type: "logout" });
+    }
+    dispose() {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("pointerdown", this.onActivity);
+        document.removeEventListener("keydown", this.onActivity);
+        document.removeEventListener("touchstart", this.onActivity);
+        document.removeEventListener("scroll", this.onActivity);
+        document.removeEventListener("visibilitychange", this.onVisibilityChange);
+      }
+      this.channel?.removeEventListener("message", this.onChannelMessage);
+      this.channel?.close();
+      this.channel = null;
+      this.handlers = null;
+    }
+  };
+
+  // src/session/createSessionLifecycle.ts
+  function createSessionLifecycle(platform) {
+    return platform === "web" ? new WebSessionLifecycle() : new ExtensionSessionLifecycle();
+  }
+
   // src/NinjaAuth.ts
   var VERSION = "0.1.0";
   function isRecord2(value) {
@@ -400,10 +505,9 @@
     constructor() {
       this.config = null;
       this.currentSession = null;
-      this.sessionRefreshInFlight = null;
+      this.sessionRequestInFlight = null;
       this.lastSessionRefreshAttemptAt = 0;
-      this.sessionLifecycleInstalled = false;
-      this.sessionChannel = null;
+      this.sessionLifecycle = null;
       this.SESSION_REFRESH_THRESHOLD_MS = 5 * 60 * 1e3;
       this.SESSION_REFRESH_RETRY_MS = 30 * 1e3;
       this.version = VERSION;
@@ -466,9 +570,18 @@
         scopes: mergedScopes,
         resource: config.resource
       };
-      if (supportedPlatforms === "web") {
-        this.installSessionLifecycle();
-      }
+      this.sessionLifecycle = createSessionLifecycle(supportedPlatforms);
+      this.sessionLifecycle.install({
+        onActivity: () => {
+          void this.refreshSessionIfNeeded().catch(() => {
+          });
+        },
+        onResume: () => {
+          void this.getSession().catch(() => {
+          });
+        },
+        onRemoteLogout: () => this.applyAnonymousSession(false)
+      });
       return this;
     }
     /**
@@ -632,57 +745,36 @@
       }
       return true;
     }
-    /**
-     * Installs event-driven session checks for Web applications.
-     * No timer or polling is used: activity and tab visibility are the only triggers.
-     */
-    installSessionLifecycle() {
-      if (this.sessionLifecycleInstalled || this.config?.platform !== "web") return;
-      this.sessionLifecycleInstalled = true;
-      const checkSession = () => {
-        void this.refreshSessionIfNeeded().catch(() => {
-        });
-      };
-      if (typeof document !== "undefined") {
-        document.addEventListener("pointerdown", checkSession, { passive: true });
-        document.addEventListener("keydown", checkSession, { passive: true });
-        document.addEventListener("touchstart", checkSession, { passive: true });
-        document.addEventListener("scroll", checkSession, { passive: true });
-        document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible") checkSession();
-        });
-      }
-      if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
-        this.sessionChannel = new BroadcastChannel("ninja-auth-session");
-        this.sessionChannel.addEventListener("message", (event) => {
-          if (event.data?.type !== "logout") return;
-          const anonymousSession = { authenticated: false, user: null, session: null };
-          this.currentSession = anonymousSession;
-          this.dispatchSessionChange(anonymousSession);
-        });
-      }
-    }
     dispatchSessionChange(session) {
-      if (typeof window === "undefined" || typeof CustomEvent === "undefined" || typeof window.dispatchEvent !== "function") return;
-      window.dispatchEvent(new CustomEvent("ninja-auth:sessionchange", { detail: session }));
+      if (typeof window !== "undefined" && typeof CustomEvent !== "undefined" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(new CustomEvent("ninja-auth:sessionchange", { detail: session }));
+      }
+      this.sessionLifecycle?.notifySessionChange(session);
+    }
+    applyAnonymousSession(notifyOtherContexts) {
+      const anonymousSession = {
+        authenticated: false,
+        user: null,
+        session: null
+      };
+      this.currentSession = anonymousSession;
+      this.dispatchSessionChange(anonymousSession);
+      if (notifyOtherContexts) {
+        this.sessionLifecycle?.notifyLogout();
+      }
     }
     async refreshSessionIfNeeded() {
-      if (this.config?.platform !== "web" || !this.currentSession?.authenticated || !this.currentSession.session) return;
+      if (!this.currentSession?.authenticated || !this.currentSession.session) return;
       const expiresAt = Date.parse(this.currentSession.session.expiresAt);
       if (!Number.isFinite(expiresAt) || expiresAt - Date.now() > this.SESSION_REFRESH_THRESHOLD_MS) return;
-      if (this.sessionRefreshInFlight) {
-        await this.sessionRefreshInFlight;
+      if (this.sessionRequestInFlight) {
+        await this.sessionRequestInFlight;
         return;
       }
       const now = Date.now();
       if (now - this.lastSessionRefreshAttemptAt < this.SESSION_REFRESH_RETRY_MS) return;
       this.lastSessionRefreshAttemptAt = now;
-      this.sessionRefreshInFlight = this.getSession();
-      try {
-        await this.sessionRefreshInFlight;
-      } finally {
-        this.sessionRefreshInFlight = null;
-      }
+      await this.getSession();
     }
     async createAuthFlow(storage, authorize, verifier, challenge, state, preparedAuthorization) {
       const authorizationUrl = buildAuthorizationUrl({
@@ -869,10 +961,7 @@
           result.data
         );
       }
-      const anonymousSession = { authenticated: false, user: null, session: null };
-      this.currentSession = anonymousSession;
-      this.dispatchSessionChange(anonymousSession);
-      this.sessionChannel?.postMessage({ type: "logout" });
+      this.applyAnonymousSession(true);
     }
     /**
      * 
@@ -885,6 +974,20 @@
           "NinjaAuth: call init() before getSession()."
         );
       }
+      if (this.sessionRequestInFlight) {
+        return this.sessionRequestInFlight;
+      }
+      const request = this.fetchSession();
+      this.sessionRequestInFlight = request;
+      try {
+        return await request;
+      } finally {
+        if (this.sessionRequestInFlight === request) {
+          this.sessionRequestInFlight = null;
+        }
+      }
+    }
+    async fetchSession() {
       let response;
       try {
         response = await fetch(
@@ -921,11 +1024,12 @@
         );
       }
       if (response.status === 401 && result.success === false && isRecord2(result.error) && result.error.code === "INVALID_SESSION") {
-        const anonymousSession = { authenticated: false, user: null, session: null };
-        this.currentSession = anonymousSession;
-        this.dispatchSessionChange(anonymousSession);
-        this.sessionChannel?.postMessage({ type: "logout" });
-        return anonymousSession;
+        this.applyAnonymousSession(true);
+        return {
+          authenticated: false,
+          user: null,
+          session: null
+        };
       }
       if (!response.ok || result.success !== true) {
         throw NinjaAuthErrorException(
